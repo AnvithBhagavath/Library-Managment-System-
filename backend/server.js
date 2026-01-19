@@ -1,428 +1,312 @@
-const express = require('express');
-const cors = require('cors');
-const bodyParser = require('body-parser');
-const path = require('path');
-const mysql = require('mysql2');
-const bcrypt= require('bcrypt');
-const session = require('express-session');
-const nodemailer = require('nodemailer');
-
-// Email configuration
-const transporter = nodemailer.createTransport({
-    service: 'gmail',
-    auth: {
-        user: 'scbhagavath@gmail.com',
-        pass: 'ycmk ziet ccng hxgi'
-    }
-});
-
-// Function to send email
-async function sendEmail(to, subject, text) {
-    try {
-        const mailOptions = {
-            from: 'scbhagavath@gmail.com',
-            to: to,
-            subject: subject,
-            text: text
-        };
-
-        await transporter.sendMail(mailOptions);
-        console.log('Email sent successfully');
-    } catch (error) {
-        console.error('Error sending email:', error);
-    }
-}
+require("dotenv").config();
+const express = require("express");
+const cors = require("cors");
+const bodyParser = require("body-parser");
+const path = require("path");
+const mysql = require("mysql2");
+const bcrypt = require("bcrypt");
+const session = require("express-session");
+const nodemailer = require("nodemailer");
 
 const app = express();
-app.use(express.json());
-const port = 3000;
 
-// MySQL Connection
-const db = mysql.createConnection({
-    host: 'localhost',
-    user: 'root',
-    password: 'Admin',
-    database: 'lms'
-});
+// --- 1. SET PATHS FIRST ---
+const FRONTEND_PUBLIC_PATH = path.join(__dirname, "../frontend/public");
 
-// Connect to MySQL
-db.connect((err) => {
-    if (err) {
-        console.error('Error connecting to MySQL:', err);
-        return;
-    }
-    console.log('Connected to MySQL database');
-});
-
-// Basic middleware
+// --- 2. ESSENTIAL MIDDLEWARE (ORDER MATTERS) ---
 app.use(cors());
+app.use(express.json());
+app.use(express.urlencoded({ extended: true }));
 app.use(bodyParser.json());
-app.use(session({
-    secret: '4c9e1c447f42b4f30e6b59b6e6e1b9ab4d2b157ce26f2b74a2e44a7dc6dcf369',
+
+// --- 3. SESSION CONFIGURATION (MUST BE BEFORE ROUTES) ---
+app.use(
+  session({
+    secret: process.env.SESSION_SECRET || "fallback_secret",
     resave: false,
     saveUninitialized: false,
     cookie: {
-        maxAge: 1000 * 60 * 60 // 1 hour
-    }
-}));
+      secure: false, // Set to true only if using HTTPS
+      maxAge: 1000 * 60 * 60,
+    },
+  }),
+);
 
+// --- 4. STATIC FILES (With index: false to allow our custom '/' route logic) ---
+app.use(express.static(FRONTEND_PUBLIC_PATH, { index: false }));
 
-// session management
+// PORT: Render usually uses 10000, local uses 5000
+const port = process.env.PORT || 5000;
 
+// Email configuration
+const transporter = nodemailer.createTransport({
+  service: "gmail",
+  auth: {
+    user: process.env.EMAIL_USER,
+    pass: process.env.EMAIL_PASS,
+  },
+});
 
+async function sendEmail(to, subject, text) {
+  try {
+    await transporter.sendMail({
+      from: process.env.EMAIL_USER,
+      to: to,
+      subject: subject,
+      text: text,
+    });
+    console.log("Email sent successfully");
+  } catch (error) {
+    console.error("Error sending email:", error);
+  }
+}
 
-// Middleware to check if user is logged in
-const requireLogin = (req, res, next) => {
-    // Check if the session has `isLoggedIn` set to true
-    if (!req.session.isLoggedIn) {
-        return res.redirect('/login.html');
-    }
-    next();
-};
+// TiDB Cloud Connection
+const db = mysql.createPool({
+  // Changed from createConnection to createPool
+  host: process.env.TIDB_HOST,
+  user: process.env.TIDB_USER,
+  password: process.env.TIDB_PASSWORD,
+  database: process.env.TIDB_DATABASE,
+  port: process.env.TIDB_PORT || 4000,
+  ssl: { minVersion: "TLSv1.2", rejectUnauthorized: true },
+  waitForConnections: true,
+  connectionLimit: 10,
+  queueLimit: 0,
+});
+db.connect((err) => {
+  if (err) return console.error("TiDB Connection Error:", err);
+  console.log("Connected to TiDB Cloud database");
+});
 
-app.post('/login', (req, res) => {
-    const { email, password } = req.body;
-    console.log('Login attempt:', { email });
+// --- AUTHENTICATION ROUTES ---
 
-    const query = 'SELECT * FROM Student WHERE EmailID = ?';
-    db.query(query, [email], (err, results) => {
-        if (err) {
-            console.error('Database error:', err);
-            return res.status(500).json({ message: 'Database error' });
-        }
+app.post("/login", (req, res) => {
+  const { email, password } = req.body;
+  db.query(
+    "SELECT * FROM Student WHERE EmailID = ?",
+    [email],
+    (err, results) => {
+      if (err) return res.status(500).json({ message: "Database error" });
+      if (results.length === 0)
+        return res.status(401).json({ message: "Invalid email or password" });
 
-        if (results.length === 0) {
-            console.log('No user found with this email');
-            return res.status(401).json({ message: 'Invalid email or password' });
-        }
+      const student = results[0];
+      bcrypt.compare(password, student.SPassword, (err, isMatch) => {
+        if (err) return res.status(500).json({ message: "Error during login" });
+        if (!isMatch)
+          return res.status(401).json({ message: "Invalid email or password" });
 
-        const student = results[0];
-        // Compare entered password with hashed password from DB
-        bcrypt.compare(password, student.SPassword, (err, isMatch) => {
-            if (err) {
-                console.error('Error comparing passwords:', err);
-                return res.status(500).json({ message: 'Error during login' });
-            }
-
-            if (!isMatch) {
-                console.log('Password does not match');
-                return res.status(401).json({ message: 'Invalid email or password' });
-            }
-
-            // Password matched
-            req.session.isLoggedIn = true;
-            req.session.studentId = student.StudentID;
-            console.log('Login successful for:', student.FullName);
-            res.json({ 
-                message: 'Login successful',
-                studentId: student.StudentID,
-                name: student.FullName
-            });
+        req.session.isLoggedIn = true;
+        req.session.studentId = student.StudentID;
+        res.json({
+          message: "Login successful",
+          studentId: student.StudentID,
+          name: student.FullName,
         });
-    });
+      });
+    },
+  );
 });
 
-app.post('/stafflogin', (req, res) => {
-    const { email, password } = req.body;
-    console.log('Staff login attempt:', { email });
+app.post("/stafflogin", (req, res) => {
+  const { email, password } = req.body;
+  db.query(
+    "SELECT * FROM staff WHERE Staffemail = ?",
+    [email],
+    (err, results) => {
+      if (err) return res.status(500).json({ message: "Database error" });
+      if (results.length === 0)
+        return res.status(401).json({ message: "Invalid email or password" });
 
-    const query = 'SELECT * FROM staff WHERE Staffemail = ?';
-    db.query(query, [email], (err, results) => {
-        if (err) {
-            console.error('Database error:', err);
-            return res.status(500).json({ message: 'Database error' });
-        }
+      const staff = results[0];
+      if (password === staff.Staffpass) {
+        req.session.isStaffLoggedIn = true;
+        req.session.isLoggedIn = true;
+        req.session.staffEmail = staff.Staffemail;
+        res.json({ message: "Login successful", staffEmail: staff.Staffemail });
+      } else {
+        return res.status(401).json({ message: "Invalid email or password" });
+      }
+    },
+  );
+});
 
-        if (results.length === 0) {
-            console.log('No staff found with this email');
-            return res.status(401).json({ message: 'Invalid email or password' });
-        }
+app.post("/register", (req, res) => {
+  const { fullName, email, dateOfBirth, phoneNumber, gender, password } =
+    req.body;
+  db.query(
+    "SELECT * FROM Student WHERE EmailID = ?",
+    [email],
+    (err, results) => {
+      if (err) return res.status(500).json({ message: "Database error" });
+      if (results.length > 0)
+        return res.status(400).json({ message: "Email already registered" });
 
-        const staff = results[0];
-        if (password === staff.Staffpass) {
-            // Set both session variables
-            req.session.isStaffLoggedIn = true;
-            req.session.isLoggedIn = true;  // Add this line
-            req.session.staffEmail = staff.Staffemail;
-            
-            console.log('Staff login successful for:', staff.Staffemail);
-            res.json({ 
-                message: 'Login successful',
-                staffEmail: staff.Staffemail
+      bcrypt.hash(password, 10, (err, hashedPassword) => {
+        if (err)
+          return res.status(500).json({ message: "Error hashing password" });
+        db.query(
+          "INSERT INTO Student (FullName, EmailID, DateOfBirth, PhoneNumber, Gender, SPassword) VALUES (?, ?, ?, ?, ?, ?)",
+          [fullName, email, dateOfBirth, phoneNumber, gender, hashedPassword],
+          (err, result) => {
+            if (err) {
+              console.error("Registration SQL Error:", err);
+              return res
+                .status(500)
+                .json({ message: "Database error during registration" });
+            }
+            res.json({
+              message: "Registration successful",
+              studentId: result.insertId,
             });
-        } else {
-            console.log('Password does not match');
-            return res.status(401).json({ message: 'Invalid email or password' });
-        }
-    });
+          },
+        );
+      });
+    },
+  );
 });
 
-app.post('/register', (req, res) => {
-    console.log('Received registration request');
-    console.log('Request body:', req.body);
-    
-    const { fullName, email, dateOfBirth, phoneNumber, gender, password } = req.body;
-    
-    if (!fullName || !email || !dateOfBirth || !phoneNumber || !gender || !password) {
-        console.log('Missing required fields');
-        return res.status(400).json({ message: 'All fields are required' });
+// --- BOOK MANAGEMENT ---
+app.post("/addBook", (req, res) => {
+  // Destructure 'BookCover' (or 'cover') from the request body
+  const { ISBN, title, author, genre, status, coverUrl } = req.body;
+  const sql = `INSERT INTO Book (BookISBN, BookTitle, Author, Genre, Status, BookCover) 
+               VALUES (?, ?, ?, ?, ?, ?)`;
+  // If coverUrl is empty, we provide a default image path
+  // Replace the old finalCover line with this:
+  const finalCover =
+    coverUrl && coverUrl.trim() !== "" ? coverUrl : "borrow.jpg";
+  db.query(sql, [ISBN, title, author, genre, status, finalCover], (err) => {
+    if (err) {
+      console.error("Error adding book:", err);
+      return res.status(500).json({ error: "Failed to add book" });
     }
-    
-    console.log('Registration attempt:', { fullName, email, dateOfBirth, phoneNumber, gender });
-    
-    // Check if email already exists
-    const checkQuery = 'SELECT * FROM Student WHERE EmailID = ?';
-    db.query(checkQuery, [email], (err, results) => {
-        if (err) {
-            console.error('Check email error:', err);
-            return res.status(500).json({ message: 'Database error' });
-        }
-        
-        if (results.length > 0) {
-            console.log('Email already exists');
-            return res.status(400).json({ message: 'Email already registered' });
-        }
-
-        // Hash the password before saving
-        bcrypt.hash(password, 10, (err, hashedPassword) => {
-            if (err) {
-                console.error('Error hashing password:', err);
-                return res.status(500).json({ message: 'Error hashing password' });
-            }
-
-            // Insert new student with hashed password
-            const insertQuery = `
-                INSERT INTO Student 
-                (FullName, EmailID, DateOfBirth, PhoneNumber, Gender, SPassword) 
-                VALUES (?, ?, ?, ?, ?, ?)
-            `;
-            
-            console.log('Insert query:', insertQuery);
-            console.log('Insert values:', [fullName, email, dateOfBirth, phoneNumber, gender, hashedPassword]);
-            
-            db.query(insertQuery, 
-                [fullName, email, dateOfBirth, phoneNumber, gender, hashedPassword], 
-                (err, results) => {
-                    if (err) {
-                        console.error('Insert error:', err);
-                        return res.status(500).json({ message: 'Database error' });
-                    }
-                    
-                    console.log('Registration successful');
-                    res.json({ 
-                        message: 'Registration successful',
-                        studentId: results.insertId
-                    });
-                }
-            );
-        });
-    });
+    res.status(200).json({ message: "Book added successfully!" });
+  });
 });
-
-app.post('/addBook', (req, res) => {
-    const { ISBN, title, author, genre, status } = req.body;
-  
-    const sql = `INSERT INTO Book (BookISBN, BookTitle, Author, Genre, Status) VALUES (?, ?, ?, ?, ?)`;
-    const values = [ISBN, title, author, genre, status];
-  
-    db.query(sql, values, (err, result) => {
-      if (err) {
-        console.error(err);
-        return res.status(500).json({ error: 'Failed to add book' });
-      }
-      res.status(200).json({ message: 'Book added successfully!' });
-    });
-  });
-
-  app.post('/delete-book', (req, res) => {
-    const { bookISBN, bookTitle } = req.body;
-  
-    const deleteQuery = 'DELETE FROM Book WHERE BookISBN = ? AND BookTitle = ?';
-  
-    db.query(deleteQuery, [bookISBN, bookTitle], (err, result) => {
-      if (err) {
-        console.error('Error deleting book:', err);
-        return res.status(500).json({ success: false, message: 'Database error' });
-      }
-  
-      if (result.affectedRows === 0) {
-        return res.status(404).json({ success: false, message: 'No matching book found' });
-      }
-  
-      res.json({ success: true, message: 'Book deleted successfully' });
-    });
-  });
-
-
-  app.post('/api/return-book', (req, res) => {
-    const { bookISBN, bookTitle } = req.body;
-
-    if (!bookISBN || !bookTitle) {
-        return res.status(400).json({ message: 'BookISBN and BookTitle are required.' });
-    }
-
-    // Step 1: Update book status to 'available'
-    db.query(
-        "UPDATE Book SET Status = 'available' WHERE BookISBN = ? AND BookTitle = ?",
-        [bookISBN, bookTitle],
-        (err, updateResult) => {
-            if (err) {
-                console.error('Error updating book status:', err);
-                return res.status(500).json({ message: 'Error updating book status.' });
-            }
-
-            if (updateResult.affectedRows === 0) {
-                return res.status(404).json({ message: 'Book not found or already available.' });
-            }
-
-            // Step 2: Delete the borrow record for this book
-            db.query(
-                "DELETE FROM Borrow WHERE BookISBN = ?",
-                [bookISBN],
-                (err, deleteResult) => {
-                    if (err) {
-                        console.error('Error deleting borrow record:', err);
-                        return res.status(500).json({ message: 'Error deleting borrow record.' });
-                    }
-
-                    res.status(200).json({ message: 'Book successfully returned.' });
-                }
-            );
-        }
-    );
+app.post("/delete-book", (req, res) => {
+  const { bookISBN, bookTitle } = req.body;
+  db.query(
+    "DELETE FROM Book WHERE BookISBN = ? AND BookTitle = ?",
+    [bookISBN, bookTitle],
+    (err, result) => {
+      if (err) return res.status(500).json({ message: "Database error" });
+      res.json({ success: true, message: "Book deleted successfully" });
+    },
+  );
 });
+app.post("/api/borrow", (req, res) => {
+  const { studentID, bookISBN } = req.body;
+  console.log(`Student ${studentID} is trying to borrow Book ${bookISBN}`);
 
-app.get('/api/books', (req, res) => {
-    db.query('SELECT * FROM Book', (err, results) => {
+  db.query(
+    "SELECT Genre, Status FROM Book WHERE BookISBN = ?",
+    [bookISBN],
+    (err, bookRows) => {
       if (err) {
-        console.error('Error fetching books:', err);
-        return res.status(500).json({ error: 'Failed to fetch books' });
+        console.error("Error fetching book:", err);
+        return res
+          .status(500)
+          .json({ message: "Server error. Please try again." });
       }
-      res.json(results);
-    });
-  });
 
-  app.get('/api/borrowed-books', (req, res) => {
-    const query = `
-      SELECT Borrow.borrowID, Borrow.studentID, Borrow.bookISBN, Book.bookTitle, 
-             Borrow.borrowDate, Borrow.returnDate
-      FROM Borrow
-      JOIN Book ON Borrow.bookISBN = Book.bookISBN
-    `;
-    db.query(query, (err, results) => {
-      if (err) {
-        console.error('Error fetching borrowed books:', err);
-        return res.status(500).json({ error: 'Failed to fetch borrowed books' });
+      if (bookRows.length === 0) {
+        return res.status(404).json({ message: "Book not found." });
       }
-      res.json(results);
-    });
-  });
-  
 
-app.get('/api/genre/:genre', (req, res) => {
-    const genre = req.params.genre;
+      const { Genre, Status } = bookRows[0];
 
-    const query = `SELECT BookTitle, BookCover, Status, BookISBN FROM Book WHERE LOWER(Genre) = LOWER(?)`;
+      if (Status === "borrowed") {
+        return res
+          .status(400)
+          .json({ message: "This book is already borrowed." });
+      }
 
-    db.query(query, [genre], (err, results) => {
-        if (err) {
-            console.error('Error fetching books by genre:', err);
-            return res.status(500).json({ message: 'Database error' });
-        }
+      // First get student's email
+      db.query(
+        "SELECT EmailID FROM Student WHERE StudentID = ?",
+        [studentID],
+        (err, studentRows) => {
+          if (err) {
+            console.error("Error fetching student email:", err);
+            return res
+              .status(500)
+              .json({ message: "Server error. Please try again." });
+          }
 
-        if (results.length === 0) {
-            return res.status(404).json({ message: `No books found for genre: ${genre}` });
-        }
+          if (studentRows.length === 0) {
+            return res.status(404).json({ message: "Student not found." });
+          }
 
-        res.json(results);
-    });
-});
+          const studentEmail = studentRows[0].EmailID;
 
-app.post('/api/borrow', (req, res) => {
-    const { studentID, bookISBN } = req.body;
-    console.log(`Student ${studentID} is trying to borrow Book ${bookISBN}`);
+          db.query(
+            "INSERT INTO Borrow (StudentID, BookISBN, BorrowDate, ReturnDate) VALUES (?, ?, CURDATE(), DATE_ADD(CURDATE(), INTERVAL 15 DAY))",
+            [studentID, bookISBN],
+            (err, result) => {
+              if (err) {
+                console.error("Error inserting borrow record:", err);
+                return res
+                  .status(500)
+                  .json({ message: "Server error during borrow." });
+              }
 
-    db.query("SELECT Genre, Status FROM Book WHERE BookISBN = ?", [bookISBN], (err, bookRows) => {
-        if (err) {
-            console.error('Error fetching book:', err);
-            return res.status(500).json({ message: 'Server error. Please try again.' });
-        }
+              db.query(
+                "INSERT INTO Payment (Amount, DueDate, PaymentDate, StudentID) VALUES (NULL, DATE_ADD(CURDATE(), INTERVAL 15 DAY), NULL, ?)",
+                [studentID],
+                (err, paymentResult) => {
+                  if (err) {
+                    console.error("Error inserting payment record:", err);
+                    return res
+                      .status(500)
+                      .json({ message: "Error inserting payment record." });
+                  }
 
-        if (bookRows.length === 0) {
-            return res.status(404).json({ message: 'Book not found.' });
-        }
+                  db.query(
+                    "UPDATE Book SET Status = 'borrowed' WHERE BookISBN = ?",
+                    [bookISBN],
+                    (err, result) => {
+                      if (err) {
+                        console.error("Error updating book status:", err);
+                        return res
+                          .status(500)
+                          .json({ message: "Error updating book status." });
+                      }
 
-        const { Genre, Status } = bookRows[0];
+                      db.query(
+                        "SELECT CURDATE() AS issueDate, DATE_ADD(CURDATE(), INTERVAL 15 DAY) AS returnDate",
+                        (err, dateResult) => {
+                          if (err) {
+                            console.error("Error fetching dates:", err);
+                            return res
+                              .status(500)
+                              .json({ message: "Error fetching dates." });
+                          }
 
-        if (Status === 'borrowed') {
-            return res.status(400).json({ message: 'This book is already borrowed.' });
-        }
+                          const { issueDate, returnDate } = dateResult[0];
 
-        // First get student's email
-        db.query("SELECT EmailID FROM Student WHERE StudentID = ?", [studentID], (err, studentRows) => {
-            if (err) {
-                console.error('Error fetching student email:', err);
-                return res.status(500).json({ message: 'Server error. Please try again.' });
-            }
+                          // Get book title for email
+                          db.query(
+                            "SELECT BookTitle FROM Book WHERE BookISBN = ?",
+                            [bookISBN],
+                            (err, bookTitleResult) => {
+                              if (err) {
+                                console.error(
+                                  "Error fetching book title:",
+                                  err,
+                                );
+                                return res.status(500).json({
+                                  message: "Error fetching book title.",
+                                });
+                              }
 
-            if (studentRows.length === 0) {
-                return res.status(404).json({ message: 'Student not found.' });
-            }
+                              const bookTitle = bookTitleResult[0].BookTitle;
 
-            const studentEmail = studentRows[0].EmailID;
-
-            db.query(
-                "INSERT INTO Borrow (StudentID, BookISBN, BorrowDate, ReturnDate) VALUES (?, ?, CURDATE(), DATE_ADD(CURDATE(), INTERVAL 15 DAY))",
-                [studentID, bookISBN],
-                (err, result) => {
-                    if (err) {
-                        console.error('Error inserting borrow record:', err);
-                        return res.status(500).json({ message: 'Server error during borrow.' });
-                    }
-
-                    db.query(
-                        "INSERT INTO Payment (Amount, DueDate, PaymentDate, StudentID) VALUES (NULL, DATE_ADD(CURDATE(), INTERVAL 15 DAY), NULL, ?)",
-                        [studentID],
-                        (err, paymentResult) => {
-                            if (err) {
-                                console.error('Error inserting payment record:', err);
-                                return res.status(500).json({ message: 'Error inserting payment record.' });
-                            }
-
-                            db.query(
-                                "UPDATE Book SET Status = 'borrowed' WHERE BookISBN = ?",
-                                [bookISBN],
-                                (err, result) => {
-                                    if (err) {
-                                        console.error('Error updating book status:', err);
-                                        return res.status(500).json({ message: 'Error updating book status.' });
-                                    }
-
-                                    db.query(
-                                        "SELECT CURDATE() AS issueDate, DATE_ADD(CURDATE(), INTERVAL 15 DAY) AS returnDate",
-                                        (err, dateResult) => {
-                                            if (err) {
-                                                console.error('Error fetching dates:', err);
-                                                return res.status(500).json({ message: 'Error fetching dates.' });
-                                            }
-
-                                            const { issueDate, returnDate } = dateResult[0];
-
-                                            // Get book title for email
-                                            db.query(
-                                                "SELECT BookTitle FROM Book WHERE BookISBN = ?",
-                                                [bookISBN],
-                                                (err, bookTitleResult) => {
-                                                    if (err) {
-                                                        console.error('Error fetching book title:', err);
-                                                        return res.status(500).json({ message: 'Error fetching book title.' });
-                                                    }
-
-                                                    const bookTitle = bookTitleResult[0].BookTitle;
-
-                                                    // Send email to student
-                                                    const emailSubject = 'Library Book Borrowed - Important Information';
-                                                    const emailText = `
+                              // Send email to student
+                              const emailSubject =
+                                "Library Book Borrowed - Important Information";
+                              const emailText = `
 Dear Student,
 
 You have successfully borrowed the book "${bookTitle}" from the library.
@@ -440,100 +324,144 @@ Best regards,
 Library Management System
 `;
 
-                                                    sendEmail(studentEmail, emailSubject, emailText);
+                              sendEmail(studentEmail, emailSubject, emailText);
 
-                                                    res.status(200).json({
-                                                        message: 'Book successfully borrowed! ',
-                                                        bookISBN,
-                                                        issueDate,
-                                                        returnDate,
-                                                        lateFeeNote: "Check ur confirmation email and an  amount of INR 10 will be charged per day if you fail to return it on the specified date."
-                                                    });
-                                                }
-                                            );
-                                        }
-                                    );
-                                }
-                            );
-                        }
-                    );
-                }
-            );
-        });
-    });
+                              res.status(200).json({
+                                message: "Book successfully borrowed! ",
+                                bookISBN,
+                                issueDate,
+                                returnDate,
+                                lateFeeNote:
+                                  "Check ur confirmation email and an  amount of INR 10 will be charged per day if you fail to return it on the specified date.",
+                              });
+                            },
+                          );
+                        },
+                      );
+                    },
+                  );
+                },
+              );
+            },
+          );
+        },
+      );
+    },
+  );
+});
+app.post("/api/return-book", (req, res) => {
+  const { bookISBN, bookTitle } = req.body;
+
+  if (!bookISBN || !bookTitle) {
+    return res
+      .status(400)
+      .json({ message: "BookISBN and BookTitle are required." });
+  }
+
+  // Step 1: Update book status to 'available'
+  db.query(
+    "UPDATE Book SET Status = 'available' WHERE BookISBN = ? AND BookTitle = ?",
+    [bookISBN, bookTitle],
+    (err, updateResult) => {
+      if (err) {
+        console.error("Error updating book status:", err);
+        return res.status(500).json({ message: "Error updating book status." });
+      }
+
+      if (updateResult.affectedRows === 0) {
+        return res
+          .status(404)
+          .json({ message: "Book not found or already available." });
+      }
+
+      // Step 2: Delete the borrow record for this book
+      db.query(
+        "DELETE FROM Borrow WHERE BookISBN = ?",
+        [bookISBN],
+        (err, deleteResult) => {
+          if (err) {
+            console.error("Error deleting borrow record:", err);
+            return res
+              .status(500)
+              .json({ message: "Error deleting borrow record." });
+          }
+
+          res.status(200).json({ message: "Book successfully returned." });
+        },
+      );
+    },
+  );
 });
 
+// Add this route to server.js
+app.get("/api/genre/:genre", (req, res) => {
+  const genre = req.params.genre;
 
+  const query = `SELECT BookTitle, BookCover, Status, BookISBN FROM Book WHERE LOWER(Genre) = LOWER(?)`;
 
-  app.post('/logout', (req, res) => {
-    req.session.destroy(err => {
-        if (err) {
-            console.error('Logout error:', err);
-            return res.status(500).json({ message: 'Logout failed' });
-        }
-        res.clearCookie('connect.sid');
-        res.json({ message: 'Logged out successfully' });
-    });
-});
-
-
-
-// Authentication middleware
-app.use((req, res, next) => {
-    // List of paths that should not be redirected
-    const allowedPaths = [
-        '/login.html', 
-        '/login', 
-        '/logout',
-        '/sucess.html', 
-        '/register.html', 
-        '/staff.html',
-        '/stafflogin', 
-        '/book.png', 
-        '/images',
-        // Category pages
-        '/crime.html',
-        '/drama.html',
-        '/action.html',
-        '/romantic.html',
-        '/anime.html',
-        // Information pages
-        '/about.html',
-        '/guidelines.html',
-        '/management.html',
-        '/moreinfo.html'
-    ];
-    
-    // If user is logged in, allow access to all pages
-    if (req.session.isLoggedIn || req.session.isStaffLoggedIn) {
-        return next();
+  db.query(query, [genre], (err, results) => {
+    if (err) {
+      console.error("Error fetching books by genre:", err);
+      return res.status(500).json({ message: "Database error" });
     }
-    
-    // If it's the root path or index.html, check login status
-    if (req.path === '/' || req.path === '/index.html') {
-        if (!req.session.isLoggedIn && !req.session.isStaffLoggedIn) {
-            return res.redirect('/login.html');
-        }
+
+    if (results.length === 0) {
+      return res
+        .status(404)
+        .json({ message: `No books found for genre: ${genre}` });
     }
-    
-    // Check if the requested path is in the allowed list
-    if (allowedPaths.some(path => req.path.includes(path))) {
-        next();
-    } else {
-        // Redirect to login page
-        res.redirect('/login.html');
-    }
+
+    res.json(results);
+  });
 });
 
-
-// Protected routes
-app.get('/index.html', requireLogin, (req, res) => {
-    res.sendFile(path.join(__dirname, '../frontend/public/index.html'));
+app.get("/api/books", (req, res) => {
+  db.query("SELECT * FROM Book", (err, results) => {
+    if (err) return res.status(500).json({ error: "Failed to fetch" });
+    res.json(results);
+  });
+});
+app.get("/api/borrowed-books", (req, res) => {
+  const query = `
+      SELECT Borrow.borrowID, Borrow.studentID, Borrow.bookISBN, Book.bookTitle, 
+             Borrow.borrowDate, Borrow.returnDate
+      FROM Borrow
+      JOIN Book ON Borrow.bookISBN = Book.bookISBN
+    `;
+  db.query(query, (err, results) => {
+    if (err) {
+      console.error("Error fetching borrowed books:", err);
+      return res.status(500).json({ error: "Failed to fetch borrowed books" });
+    }
+    res.json(results);
+  });
 });
 
-// Serve static files LAST
-app.use(express.static(path.join(__dirname, '../frontend/public')));
+// --- PROTECTED ROUTES & REDIRECTS ---
+
+app.get("/", (req, res) => {
+  if (req.session && req.session.isLoggedIn) {
+    res.sendFile(path.join(FRONTEND_PUBLIC_PATH, "index.html"));
+  } else {
+    res.redirect("/login.html");
+  }
+});
+
+app.get("/index.html", (req, res) => {
+  if (req.session && req.session.isLoggedIn) {
+    res.sendFile(path.join(FRONTEND_PUBLIC_PATH, "index.html"));
+  } else {
+    res.redirect("/login.html");
+  }
+});
+
+app.post("/logout", (req, res) => {
+  req.session.destroy(() => {
+    res.clearCookie("connect.sid");
+    res.json({ message: "Logged out successfully" });
+  });
+});
 
 app.listen(port, () => {
-    console.log(`Server running at http://localhost:${port}`);
+  console.log(`Server running on http://localhost:${port}`);
 });

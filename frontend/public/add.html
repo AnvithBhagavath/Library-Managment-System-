@@ -165,7 +165,7 @@
         const status = document.getElementById("status").value;
       
         // Sending POST request to the server
-        fetch("http://localhost:3000/addBook", {
+        fetch("/addBook", {
           method: "POST",
           headers: {
             "Content-Type": "application/json",
