@@ -62,8 +62,8 @@ async function sendEmail(to, subject, text) {
 }
 
 // TiDB Cloud Connection
+// --- Updated TiDB Cloud Connection ---
 const db = mysql.createPool({
-  // Changed from createConnection to createPool
   host: process.env.TIDB_HOST,
   user: process.env.TIDB_USER,
   password: process.env.TIDB_PASSWORD,
@@ -74,9 +74,15 @@ const db = mysql.createPool({
   connectionLimit: 10,
   queueLimit: 0,
 });
-db.connect((err) => {
-  if (err) return console.error("TiDB Connection Error:", err);
-  console.log("Connected to TiDB Cloud database");
+
+// Use getConnection to test if the pool is working
+db.getConnection((err, connection) => {
+  if (err) {
+    console.error("TiDB Connection Error:", err);
+  } else {
+    console.log("Connected to TiDB Cloud database via Pool");
+    connection.release(); // Important: release the connection back to the pool
+  }
 });
 
 // --- AUTHENTICATION ROUTES ---
