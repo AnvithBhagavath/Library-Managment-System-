@@ -28,28 +28,24 @@
       <li><a onclick="logout()" class="hover:text-red-300 cursor-pointer">🚪 Logout</a></li>
     </ul>
   </div>
+<button onclick="toggleSidebar()" class="fixed top-4 left-4 z-50 bg-red-600 hover:bg-red-700 text-white px-3 py-2 rounded-lg shadow-lg text-sm md:text-base">
+  ☰ Links
+</button>
 
-  <!-- Sidebar Toggle -->
-  <button onclick="toggleSidebar()" class="fixed top-6 left-6 z-50 bg-red-600 hover:bg-red-700 text-white px-4 py-2 rounded-xl shadow-lg transition">
-    ☰ Quick Links
-  </button>
-
-  <!-- Back Button -->
-  <button onclick="window.location.href='index.html'" class="fixed top-20 left-6 px-4 py-2 bg-red-600 hover:bg-red-700 text-black font-bold rounded-xl shadow-lg transition duration-300">
-    ← Go Back Home
-  </button>
+<button onclick="window.location.href='index.html'" class="fixed top-4 right-4 z-50 px-3 py-2 bg-gray-800 border border-red-600 hover:bg-red-700 text-white font-bold rounded-lg shadow-lg transition duration-300 text-sm md:text-base">
+  ← Home
+</button>
 
   <!-- Header -->
-  <div class="flex flex-col items-center justify-center mb-12">
-    <div class="w-40 h-40 bg-gradient-to-r from-red-400 to-red-600 rounded-full shadow-xl flex items-center justify-center float-animate">
-      <img src="https://img.icons8.com/color/96/theatre-mask.png" alt="Drama Icon" class="w-25 h-25"/>
-    </div>
-    <h1 class="text-4xl md:text-5xl font-extrabold mt-4 text-red-300">Drama Books</h1>
+  <div class="flex flex-col items-center justify-center mb-8 mt-16 md:mt-0"> 
+  <div class="w-24 h-24 md:w-40 md:h-40 bg-gradient-to-r from-red-400 to-red-600 rounded-full shadow-xl flex items-center justify-center float-animate">
+    <img src="https://img.icons8.com/color/96/theatre-mask.png" alt="Drama Icon" class="w-16 h-16 md:w-24 md:h-24"/>
   </div>
+  <h1 class="text-3xl md:text-5xl font-extrabold mt-4 text-red-300">Drama Books</h1>
+</div>
 
   <!-- Dynamic Books -->
-  <div id="books-list" class="grid md:grid-cols-3 gap-8 max-w-6xl mx-auto slide-in"></div>
-
+<div id="books-list" class="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 gap-6 max-w-6xl mx-auto slide-in pb-20"></div>
   <!-- JS -->
   <script>
     async function fetchBooks() {
@@ -86,10 +82,17 @@
 
     window.onload = fetchBooks;
 
-    function toggleSidebar() {
-      const sidebar = document.getElementById('sidebar');
-      sidebar.classList.toggle('-translate-x-full');
-    }
+   function toggleSidebar() {
+  const sidebar = document.getElementById('sidebar');
+  sidebar.classList.toggle('-translate-x-full');
+  
+  // Prevent the background page from scrolling when menu is open
+  if (!sidebar.classList.contains('-translate-x-full')) {
+    document.body.style.overflow = 'hidden';
+  } else {
+    document.body.style.overflow = 'auto';
+  }
+}
 
     function logout() {
       alert('Logout functionality to be implemented!');
