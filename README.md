@@ -165,7 +165,7 @@ Live URL:
 ## 👤 Author
 
 **Anvith C Bhagavath**
-Computer Science Student
+Computer and Communication Student
 Full Stack Developer
 
 ---
